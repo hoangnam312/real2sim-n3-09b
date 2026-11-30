@@ -12,15 +12,15 @@ Mục tiêu sau runtime gate: web app local đọc nuScenes, preview 2D, sinh sp
 - Export OpenSCENARIO XML 1.0 và validate bằng XSD ASAM đi kèm ScenarioRunner v0.9.16.
 - Capture lane và blueprint bounding box từ máy CARLA; kiểm tra footprint và bbox offset.
 - Runner dùng built-in `simple_vehicle_control`; không sửa ScenarioRunner, không dùng autopilot/custom replay.
-- Thu frame snapshots bằng callback; ScenarioRunner là tick owner duy nhất.
-- Lấy time origin từ ACTION START marker của ScenarioRunner, không fit trajectory để giảm error.
+- Thu frame snapshots bằng callback; ScenarioRunner là tick owner duy nhất. Act có simulation budget 6 giây, kèm wall-clock stop request độc lập 60 giây; CARLA RPC timeout 10 giây.
+- Lấy time origin từ ACTION START marker và measured GameTime/world-time/frame anchor của ScenarioRunner, không fit trajectory để giảm error.
 - Kiểm tra hash, actor mapping, version, clock, coverage, ADE, final error và travelled distance.
 - Synthetic profile/log không được chấp nhận làm evidence đạt runtime gate.
 - Runtime failure vẫn tạo `run.json`, `compatibility.json`, `runtime.log` và `results.zip`.
 
 ## Máy phát triển: kiểm tra offline
 
-Python source tương thích cú pháp Python 3.10+. Virtual environment trên máy hiện tại dùng Python 3.14.10 vì chưa có Python 3.10. Điều này không thay thế kiểm chứng Python/runtime trên máy CARLA.
+Offline suite đã được chạy bằng Python 3.10.22 và Python 3.14.10. `.venv` hiện tại dùng 3.14.10; môi trường 3.10 riêng phục vụ verification nằm trong `work\venv310`. Điều này không thay thế kiểm chứng runtime trên máy CARLA.
 
 Mở CMD:
 
@@ -36,7 +36,7 @@ Các command không overwrite thư mục/file output đã tồn tại. Dùng m�
 
 ## Máy CARLA: chuẩn bị môi trường
 
-Target bắt buộc: **CARLA server 0.9.16, CARLA Python API 0.9.16 và unmodified ScenarioRunner git tag v0.9.16**.
+Target bắt buộc: **CARLA server 0.9.16, CARLA Python API 0.9.16 và unmodified ScenarioRunner git tag v0.9.16**, official release commit `94ff3b8af752bad2b9d464ad5105868906aa34c0`. Full map identifier phải trùng road profile; chỉ trùng tên cuối chưa đủ.
 
 Dùng Python environment mà CARLA/ScenarioRunner đã chạy được. Ví dụ bên dưới giả định environment đó là `.venv` trong project. Nếu đang dùng environment khác, thay đường dẫn interpreter tương ứng.
 
@@ -90,7 +90,7 @@ Chuyển cả thư mục `probe-real` sang máy CARLA có cài probe kit. Giữ 
 
 Exit code `0`: gate pass. Exit code `2`: gate chưa đạt hoặc command lỗi. Xem `compatibility.json` và `runtime.log`.
 
-Chỉ có build/schema pass chưa được tính là runtime pass. Gate yêu cầu cả hai actor có coverage >=95%, ADE <=1 m, tới cuối trajectory, không initial overlap/off-road, đúng clock 20 Hz và đúng target versions. Controller đang được thử là built-in `simple_vehicle_control`, waypoint threshold 0.2 m, không obstacle/traffic-light response; đây là replay probe, chưa phải kiểm thử xe tự hành.
+Chỉ có build/schema pass chưa được tính là runtime pass. Gate yêu cầu cả hai actor có coverage >=95%, **quan sát được cả t=0 và t=5**, ADE <=1 m, tới cuối trajectory trong tolerance, không initial overlap/off-road, đúng clock 20 Hz và đúng target versions. Terminal behavior tree phải là SUCCESS. Controller đang được thử là built-in `simple_vehicle_control`, waypoint threshold 0.2 m, không obstacle/traffic-light response; đây là replay probe, chưa phải kiểm thử xe tự hành.
 
 ## Bước D: trả kết quả và đánh giá lại trên CPU
 
@@ -117,6 +117,6 @@ set "TMP=%TEMP%"
 ## Chưa có evidence
 
 - Chưa chạy CARLA/ScenarioRunner thật; chưa xác nhận temporal replay đạt tolerance.
-- Chưa chạy tests bằng Python 3.10.
+- Đã kiểm tra offline bằng Python 3.10.22; chưa kiểm tra CARLA Python API và dependency set của ScenarioRunner trên máy đích.
 - Chưa có nuScenes experiments, web UI, batch variants hoặc demo video thật.
 - Không dùng synthetic fixtures để báo những mục trên đã hoàn tất.

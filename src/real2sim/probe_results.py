@@ -65,6 +65,8 @@ def evaluate_probe(probe: PreparedScenario, run: ProbeRun) -> CompatibilityRepor
         reasons.append("TARGET_VERSION_MISMATCH")
     if run.status != "completed":
         reasons.append("RUNTIME_FAILED")
+    if run.terminal_status != "SUCCESS":
+        reasons.append("RUNTIME_TREE_NOT_SUCCESS")
     if run.fixed_delta_seconds is None or abs(run.fixed_delta_seconds - 0.05) > 1e-6:
         reasons.append("TICK_RATE_MISMATCH")
     if set(run.action_start_times) != {"ego", "lead"}:
@@ -77,6 +79,15 @@ def evaluate_probe(probe: PreparedScenario, run: ProbeRun) -> CompatibilityRepor
                                    reasons=reasons, error=run.error)
     if set(s.role for s in run.samples) != {"ego", "lead"}:
         raise ValueError("Runtime observations must contain exactly ego and lead")
+    if run.clock_anchor is None or set(run.action_start_times) != {"ego", "lead"}:
+        raise ValueError("Missing measured clock anchor or action markers")
+    if run.time_origin != "ScenarioRunner ACTION START blackboard; no fitted offset":
+        raise ValueError("Unrecognized measured time origin")
+    anchor = run.clock_anchor
+    start = run.action_start_times["ego"]
+    if any(t < 0 or t > anchor.game_time for t in run.action_start_times.values()):
+        raise ValueError("Action markers are outside the measured GameTime clock")
+    epoch = anchor.world_time - anchor.game_time + start
     frame_clock = {}
     offsets = []
     first = {}
@@ -91,6 +102,11 @@ def evaluate_probe(probe: PreparedScenario, run: ProbeRun) -> CompatibilityRepor
                 raise ValueError(f"World time does not match the 20Hz frame clock: {role}")
         errors, heading, speed, bins = [], [], [], set()
         for sample in samples:
+            expected_world_time = anchor.world_time + (sample.frame - anchor.frame) * 0.05
+            if abs(sample.world_time - expected_world_time) > 1e-5:
+                raise ValueError("Observation frame disagrees with the measured world clock anchor")
+            if abs(sample.t - (sample.world_time - epoch)) > 1e-5:
+                raise ValueError("Observation time differs from the action marker time origin")
             previous = frame_clock.setdefault(sample.frame, (sample.t, sample.world_time))
             if abs(previous[0] - sample.t) > 1e-6 or abs(previous[1] - sample.world_time) > 1e-6:
                 raise ValueError("Actors disagree on the frame clock")
@@ -107,7 +123,7 @@ def evaluate_probe(probe: PreparedScenario, run: ProbeRun) -> CompatibilityRepor
                 if f"OFFROAD_{role.upper()}" not in reasons:
                     reasons.append(f"OFFROAD_{role.upper()}")
         coverage = len(bins) / 101
-        complete = coverage >= 0.95 and samples[0].t <= 0.05 + 1e-7 and samples[-1].t >= 4.95 - 1e-7
+        complete = coverage >= 0.95 and abs(samples[0].t) <= 1e-6 and abs(samples[-1].t - 5.0) <= 1e-6
         end_error = _distance(samples[-1], actor.samples[-1])
         travelled = _distance(samples[0], samples[-1])
         result = ActorMetrics(coverage=coverage, ade=sum(errors) / len(errors),

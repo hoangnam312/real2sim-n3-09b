@@ -104,6 +104,12 @@ class ObservedSample(TrajectorySample):
     world_time: Number
 
 
+class ClockAnchor(Contract):
+    frame: Annotated[int, Field(ge=0)]
+    world_time: Number
+    game_time: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
 class ProbeRun(Contract):
     schema_version: Literal[1] = 1
     scenario_hash: str
@@ -113,6 +119,8 @@ class ProbeRun(Contract):
     status: Literal["completed", "failed"] = "failed"
     fixed_delta_seconds: Number | None = None
     action_start_times: dict[Role, Number] = Field(default_factory=dict)
+    clock_anchor: ClockAnchor | None = None
+    terminal_status: str | None = None
     time_origin: str = "unavailable"
     vehicles: dict[Role, VehicleSpec] = Field(default_factory=dict)
     samples: list[ObservedSample] = Field(default_factory=list)

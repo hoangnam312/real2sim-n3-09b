@@ -16,9 +16,43 @@ import threading
 import traceback
 from types import SimpleNamespace
 
-from real2sim.models import ObservedSample, PreparedScenario, ProbeRun
+from real2sim.models import ClockAnchor, ObservedSample, PreparedScenario, ProbeRun
 from real2sim.probe_results import vehicle_specs_match
 from .road_capture import import_carla, vehicle_spec
+
+SCENARIO_RUNNER_COMMIT = "94ff3b8af752bad2b9d464ad5105868906aa34c0"
+
+
+def run_with_deadline(run, stop, seconds: float = 60.0):
+    expired = threading.Event()
+    def expire():
+        expired.set()
+        stop()  # Public ScenarioManager.stop_scenario only clears _running.
+    timer = threading.Timer(seconds, expire)
+    timer.daemon = True
+    timer.start()
+    try:
+        result = run()
+        if expired.is_set():
+            raise TimeoutError(f"Probe exceeded wall-clock deadline of {seconds:g}s")
+        return result
+    finally:
+        timer.cancel()
+
+
+def cleanup_operations(operations):
+    errors = []
+    for label, operation in operations:
+        try:
+            operation()
+        except (Exception, SystemExit) as exc:
+            errors.append(f"{label}: {type(exc).__name__}: {exc}")
+    return errors
+
+
+def validate_map_identity(expected: str, actual: str) -> None:
+    if actual != expected:
+        raise ValueError(f"CARLA map identifier mismatch: expected {expected}, got {actual}")
 
 
 def check_scenario_runner(root: Path) -> None:
@@ -28,8 +62,9 @@ def check_scenario_runner(root: Path) -> None:
         return subprocess.run(["git", "-C", str(root), *args], capture_output=True,
                               text=True, timeout=10, check=True).stdout.strip()
     try:
-        if git("rev-parse", "HEAD") != git("rev-parse", "v0.9.16^{commit}"):
-            raise ValueError("ScenarioRunner must be checked out at tag v0.9.16")
+        head = git("rev-parse", "HEAD")
+        if head != SCENARIO_RUNNER_COMMIT or git("rev-parse", "v0.9.16^{commit}") != SCENARIO_RUNNER_COMMIT:
+            raise ValueError("ScenarioRunner must use the official v0.9.16 release commit " + SCENARIO_RUNNER_COMMIT)
         git("diff", "--exit-code", "HEAD", "--")
     except subprocess.CalledProcessError as exc:
         raise ValueError("Use an unmodified git checkout of ScenarioRunner v0.9.16") from exc
@@ -69,8 +104,7 @@ def run_on_target(probe: PreparedScenario, bundle: Path, scenario_runner: Path,
         saved_settings = world.get_settings()
         if saved_settings.synchronous_mode:
             raise ValueError("Probe needs an idle asynchronous world; ScenarioRunner must be the only tick owner")
-        if world.get_map().name.split("/")[-1] != probe.road.map_name.split("/")[-1]:
-            raise ValueError("Current CARLA map differs from the captured profile; load the correct map first")
+        validate_map_identity(probe.road.map_name, world.get_map().name)
         if any(a.type_id.startswith(("vehicle.", "walker.")) for a in world.get_actors()):
             raise ValueError("Probe needs an empty world without existing vehicles or pedestrians")
         os.environ["SCENARIO_RUNNER_ROOT"] = str(scenario_runner)
@@ -125,10 +159,16 @@ def run_on_target(probe: PreparedScenario, bundle: Path, scenario_runner: Path,
 
             callback_id = world.on_tick(observe)
             try:
-                original_run()
+                run_with_deadline(original_run, runner.manager.stop_scenario)
             finally:
-                world.remove_on_tick(callback_id)
-                callback_id = None
+                errors = cleanup_operations([("remove observer", lambda: world.remove_on_tick(callback_id))])
+                if not errors:
+                    callback_id = None
+                else:
+                    callback_errors.extend(errors)
+            result.terminal_status = runner.manager.scenario_tree.status.name
+            result.clock_anchor = ClockAnchor(frame=GameTime.get_frame(), world_time=GameTime.get_carla_time(),
+                                              game_time=GameTime.get_time())
             blackboard = py_trees.blackboard.Blackboard()
             starts = {role: blackboard.get(f"(ACTION){role}_trajectory-START") for role in ("ego", "lead")}
             if any(value is None for value in starts.values()):
@@ -154,28 +194,27 @@ def run_on_target(probe: PreparedScenario, bundle: Path, scenario_runner: Path,
         succeeded = runner.run()
         if not succeeded:
             raise RuntimeError("ScenarioRunner returned failure; see runtime.log")
+        if result.terminal_status != "SUCCESS":
+            raise RuntimeError(f"ScenarioRunner behavior tree ended with {result.terminal_status}")
         if not result.samples:
             raise RuntimeError("No frame observations were captured")
         result.status = "completed"
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         result.status = "failed"
         result.error = f"{type(exc).__name__}: {exc}"
         traceback.print_exc()
     finally:
+        operations = []
         if world is not None and callback_id is not None:
-            world.remove_on_tick(callback_id)
+            operations.append(("remove observer", lambda: world.remove_on_tick(callback_id)))
         if runner is not None:
-            try:
-                runner.destroy()
-            except Exception as exc:
-                result.status = "failed"
-                result.error = (result.error or "") + f" Cleanup failed: {exc}"
+            operations.append(("destroy ScenarioRunner", runner.destroy))
         if world is not None and saved_settings is not None and runner is not None:
-            try:
-                world.apply_settings(saved_settings)
-            except Exception as exc:
-                result.status = "failed"
-                result.error = (result.error or "") + f" Settings restore failed: {exc}"
+            operations.append(("restore world settings", lambda: world.apply_settings(saved_settings)))
+        errors = cleanup_operations(operations)
+        if errors:
+            result.status = "failed"
+            result.error = (result.error or "") + " Cleanup: " + "; ".join(errors)
         sys.path[:] = previous_path
         if previous_sr_env is None:
             os.environ.pop("SCENARIO_RUNNER_ROOT", None)

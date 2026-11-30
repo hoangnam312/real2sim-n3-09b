@@ -31,15 +31,50 @@ def footprint(sample: TrajectorySample, vehicle: VehicleSpec) -> list[tuple[floa
 
 
 def footprint_fits(sample: TrajectorySample, vehicle: VehicleSpec, road: RoadProfile) -> bool:
-    a, b = road.points[0], road.points[-1]
-    c, s = math.cos(a.yaw), math.sin(a.yaw)
-    end = (b.x - a.x) * c + (b.y - a.y) * s
-    for x, y in footprint(sample, vehicle):
-        progress = (x - a.x) * c + (y - a.y) * s
-        distance, _, half_width = project_to_road(road, x, y)
-        if progress < -1e-7 or progress > end + 1e-7 or distance > half_width + 1e-7:
-            return False
-    return True
+    # A lane can narrow between body corners. Check polygon containment,
+    # including boundary crossings, instead of only point-to-centreline distance.
+    left, right = [], []
+    for p in road.points:
+        nx, ny = -math.sin(p.yaw) * p.lane_width / 2, math.cos(p.yaw) * p.lane_width / 2
+        left.append((p.x + nx, p.y + ny))
+        right.append((p.x - nx, p.y - ny))
+    lane = left + list(reversed(right))
+    corners = footprint(sample, vehicle)
+    body = [corners[i] for i in (0, 2, 3, 1)]
+    if not all(_inside(point, lane) for point in body):
+        return False
+    return not any(_proper_crossing(a, b, c, d)
+                   for a, b in _edges(body) for c, d in _edges(lane))
+
+
+def _edges(polygon):
+    return zip(polygon, polygon[1:] + polygon[:1])
+
+
+def _orientation(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _proper_crossing(a, b, c, d):
+    ab_c, ab_d = _orientation(a, b, c), _orientation(a, b, d)
+    cd_a, cd_b = _orientation(c, d, a), _orientation(c, d, b)
+    return ab_c * ab_d < -1e-12 and cd_a * cd_b < -1e-12
+
+
+def _inside(point, polygon):
+    x, y = point
+    inside = False
+    for a, b in _edges(polygon):
+        if abs(_orientation(a, b, point)) < 1e-8 and (
+            min(a[0], b[0]) - 1e-8 <= x <= max(a[0], b[0]) + 1e-8
+            and min(a[1], b[1]) - 1e-8 <= y <= max(a[1], b[1]) + 1e-8
+        ):
+            return True
+        if (a[1] > y) != (b[1] > y):
+            crossing_x = a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            if x < crossing_x:
+                inside = not inside
+    return inside
 
 
 def build_probe_scenario(road: RoadProfile) -> PreparedScenario:

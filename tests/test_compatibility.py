@@ -105,3 +105,28 @@ def test_initial_footprint_uses_blueprint_bbox_offset(road_dict):
     ego = probe.actors["ego"].samples[0]
     lead = probe.actors["lead"].samples[0]
     assert (lead.x - 0.4 - 2.4) - (ego.x + 0.1 + 2.4) == pytest.approx(20.0)
+
+
+def test_whole_body_must_fit_between_corners(road_dict):
+    from real2sim.compatibility import build_probe_scenario
+    from real2sim.models import RoadProfile
+
+    for x, width in ((5.10, 4), (5.11, 1), (5.12, 1), (5.13, 4)):
+        road_dict["points"].append(dict(x=x, y=0, z=0, yaw=0, lane_width=width))
+    road_dict["points"].sort(key=lambda p: p["x"])
+    with pytest.raises(ValueError, match="FOOTPRINT"):
+        build_probe_scenario(RoadProfile.model_validate(road_dict))
+
+
+def test_act_has_a_simulation_time_budget_and_observation_horizon(road_dict):
+    from real2sim.compatibility import build_probe_scenario
+    from real2sim.exporter import export_probe_xml
+    from real2sim.models import RoadProfile
+
+    xml = etree.fromstring(export_probe_xml(build_probe_scenario(RoadProfile.model_validate(road_dict))))
+    condition = xml.find(".//Act/StopTrigger/ConditionGroup/Condition/ByValueCondition/SimulationTimeCondition")
+    assert condition is not None, "ScenarioRunner consumes Act StopTrigger for ordinary runtime termination"
+    assert float(condition.get("value")) == 6.0
+    horizon = xml.find(".//Event[@name='ego_observation_horizon']/StartTrigger/ConditionGroup/Condition/ByValueCondition/SimulationTimeCondition")
+    assert horizon is not None
+    assert float(horizon.get("value")) == 5.5

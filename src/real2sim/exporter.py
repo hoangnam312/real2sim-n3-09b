@@ -97,8 +97,14 @@ def export_probe_xml(probe: PreparedScenario) -> bytes:
         _node(_node(follow, "TimeReference"), "Timing", domainAbsoluteRelative="relative", scale=1, offset=0)
         _node(follow, "TrajectoryFollowingMode", followingMode="position")
         _trigger(event, "StartTrigger", f"{role}_start", 0.25)
+        # Keep the Act alive after the controller consumes its final waypoint,
+        # so the observer can capture the actual t=5 endpoint.
+        horizon = _node(event.getparent(), "Event", name=f"{role}_observation_horizon",
+                        priority="parallel", maximumExecutionCount=1)
+        _speed(_node(_node(horizon, "Action", name=f"{role}_horizon_stop"), "PrivateAction"), 0)
+        _trigger(horizon, "StartTrigger", f"{role}_horizon", 5.5)
     _trigger(act, "StartTrigger", "act_start", 0)
-    _node(act, "StopTrigger")
+    _trigger(act, "StopTrigger", "act_budget", 6.0)
     _trigger(storyboard, "StopTrigger", "probe_timeout", 6.0)
     result = etree.tostring(root, xml_declaration=True, encoding="UTF-8", pretty_print=True)
     validate_xml(result)

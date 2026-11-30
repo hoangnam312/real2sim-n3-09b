@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "profile_id": "synthetic-straight-offline-only",
+  "map_name": "Town01",
+  "carla_version": "0.9.16",
+  "captured": false,
+  "points": [
+    {"x": 0, "y": 0, "z": 0, "yaw": 0, "lane_width": 4},
+    {"x": 100, "y": 0, "z": 0, "yaw": 0, "lane_width": 4}
+  ],
+  "vehicles": {
+    "ego": {"blueprint": "vehicle.tesla.model3", "length": 4.8, "width": 1.9, "height": 1.5, "bbox_offset": [0.1, 0, 0.75], "origin_height": 0.05},
+    "lead": {"blueprint": "vehicle.tesla.model3", "length": 4.8, "width": 1.9, "height": 1.5, "bbox_offset": [0.1, 0, 0.75], "origin_height": 0.05}
+  }
+}

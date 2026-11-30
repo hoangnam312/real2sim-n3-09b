@@ -1,0 +1,5 @@
+OpenSCENARIO.xsd is the ASAM OpenSCENARIO V1.0.0 schema.
+Copyright ASAM e.V., 2020. Original copyright/license header retained.
+Source: https://github.com/carla-simulator/scenario_runner/blob/v0.9.16/srunner/openscenario/OpenSCENARIO.xsd
+ASAM license terms: https://www.asam.net/license.html
+No changes made to the schema.

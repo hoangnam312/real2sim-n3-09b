@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "real2sim-n3-09b"
+version = "0.1.0"
+description = "CPU-side nuScenes to OpenSCENARIO tooling and CARLA 0.9.16 compatibility probe"
+requires-python = ">=3.10"
+dependencies = ["pydantic>=2.10,<3", "lxml>=5,<7"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+[project.scripts]
+real2sim-probe = "real2sim_carla.probe:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+real2sim = ["schemas/*.xsd", "schemas/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

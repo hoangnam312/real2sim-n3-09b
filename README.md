@@ -2,9 +2,29 @@
 
 Project: `D:\AI_In_Action\L2\real2sim-n3-09b`
 
-**Trạng thái: Task 1 — probe kit đã có implementation offline. Runtime gate chưa đạt vì chưa có run trên CARLA thật. Chưa triển khai web app hay Tasks 2–8.**
+**Trạng thái 04/12/2026: demo giao lộ đa loại xe đã chạy thành công trên Town10HD_Opt với 20 xe, 60 giây và 30 Hz. Probe compatibility hai xe/5 giây vẫn giữ nguyên. Chưa triển khai web app hay Tasks 2–8.**
 
 Mục tiêu sau runtime gate: web app local đọc nuScenes, preview 2D, sinh speed/gap variants, export OpenSCENARIO và import CARLA logs. Kế hoạch và spec nằm trong `docs/superpowers`.
+
+## Xem lại bản demo mới nhất
+
+Trong CMD, giữ CARLA mở ở Town10HD_Opt với world trống, asynchronous:
+
+```bat
+cd /d D:\AI_In_Action\L2\real2sim-n3-09b
+set "CARLA_HOST=192.168.101.64"
+set "CARLA_PORT=2000"
+set "CARLA_ROOT=%CD%\CARLA_Client_0.9.16"
+set "SCENARIO_RUNNER_ROOT=D:\scenario_runner"
+set "PYTHONPATH=%CARLA_ROOT%\PythonAPI\carla;%SCENARIO_RUNNER_ROOT%;%PYTHONPATH%"
+work\venv310\Scripts\python.exe -m real2sim_carla.demo run --host %CARLA_HOST% --port %CARLA_PORT% --bundle artifacts\intersection-diverse30-demo-02 --scenario-runner "%SCENARIO_RUNNER_ROOT%" --output artifacts\intersection-diverse30-view-01
+```
+
+Chọn output mới nếu đã tồn tại. Khi thấy `Demo running`, chuyển sang cửa sổ CARLA; camera tự đặt. Bản này có **14 car, 3 van, 1 truck, 2 bus**, 7 blueprint, 10 màu thực tế, 5 inbound lane từ 3 hướng. Run đã đạt `success: true`, chuỗi liên quan ego gồm 3 xe/2 cặp; [report](artifacts/intersection-diverse30-result-02/report.json). 30 Hz là bước mô phỏng, không bảo đảm FPS hiển thị thực tế.
+
+Để tạo scene mới hoặc chọn 30 xe, theo [phần D của hướng dẫn chạy](docs/huong-dan-chay.md#d-bản-traffic-đa-màu-carvantruckbus-nhiều-hướng-và-30-hz). Mặc định prepare mới là 20 xe, tối đa 30, 60 giây, 30 Hz. Prepare 30 xe đã thành công; full runtime 30 xe chưa được xác minh. Bundle `intersection-demo-01` là bản hai queue/Tesla 20 Hz cũ và vẫn được giữ để tái hiện evidence trước đó.
+
+Kiểm chứng mới nhất: **237 tests passed trên Python 3.10.22**, report đánh giá lại từ raw files khớp hoàn toàn. Xem [implementation status](docs/implementation-status.md) để phân biệt evidence mới và lịch sử.
 
 ## Đã có trong probe kit
 
@@ -66,7 +86,17 @@ Khởi chạy CARLA ở terminal riêng. Dùng world trống, asynchronous, khô
 .venv\Scripts\python.exe -m real2sim_carla.probe capture --output artifacts\road.carla.json
 ```
 
-Command tìm lane khoảng 75 m không có junction, heading thay đổi tối đa 5°. Nó tạm spawn từng blueprint để đo bounding box rồi destroy actor đo. `--spawn-index N` chọn spawn point cụ thể; `--length 100` thử đoạn dài hơn. Không tự load map khác.
+Command tìm lane khoảng 75 m không có junction, heading thay đổi tối đa 5°. Chế độ `auto` thử spawn point trước, sau đó thử thêm waypoint dọc lane cách nhau khoảng 5 m nếu chưa tìm được profile hợp lệ. Pitch/roll được chuẩn hóa modulo 360 trước khi kiểm tra ngưỡng 5°; giá trị không hữu hạn bị từ chối. Mọi ứng viên vẫn phải qua kiểm tra junction, heading, lane-ID và footprint.
+
+Nó tạm spawn từng blueprint để đo bounding box rồi destroy actor đo. `--spawn-index N` chỉ thử spawn point cụ thể; `--length 100` thử đoạn dài hơn. Với Town10HD_Opt, dùng `--length 65` theo capture thành công trong handoff; 75 m chưa tìm được trong các vị trí đã thử. Không tự load map khác.
+
+Lệnh cho Town10HD_Opt trong CMD đã khai báo `CARLA_HOST` và `CARLA_PORT` theo [hướng dẫn chạy](docs/huong-dan-chay.md):
+
+```bat
+work\venv310\Scripts\python.exe -m real2sim_carla.probe capture --host %CARLA_HOST% --port %CARLA_PORT% --length 65 --output artifacts\road-town10-65m-local-01.json
+```
+
+Dùng output chưa tồn tại và truyền file này vào `build --road` khi theo luồng Town10HD_Opt.
 
 Nếu không tìm được lane phù hợp, thử map có đoạn thẳng dài hơn, rồi capture lại bằng output path mới. Auto selection có thể từ chối map quá cong hoặc quá nhiều junction; đây là giới hạn của MVP.
 
@@ -116,7 +146,6 @@ set "TMP=%TEMP%"
 
 ## Chưa có evidence
 
-- Chưa chạy CARLA/ScenarioRunner thật; chưa xác nhận temporal replay đạt tolerance.
-- Đã kiểm tra offline bằng Python 3.10.22; chưa kiểm tra CARLA Python API và dependency set của ScenarioRunner trên máy đích.
-- Chưa có nuScenes experiments, web UI, batch variants hoặc demo video thật.
-- Không dùng synthetic fixtures để báo những mục trên đã hoàn tất.
+- Chưa có full runtime 30 xe hoặc kết quả cho mọi map/seed; live demo mới nhất chỉ xác nhận 20 xe trên Town10HD_Opt, seed 42.
+- Chưa có nuScenes experiments, web UI, batch variants hoặc video được ghi tự động.
+- Demo tai nạn và probe compatibility có contracts/evaluator riêng; không dùng một kết quả để thay thế cho kết quả còn lại, không dùng synthetic fixtures làm runtime evidence.

@@ -22,7 +22,9 @@ def sample_lane(start, length: float = 75.0) -> list[RoadPoint]:
         delta = math.atan2(math.sin(yaw - heading), math.cos(yaw - heading))
         if abs(delta) > math.radians(5) + 1e-8:
             raise ValueError("Selected lane curves by more than 5 degrees")
-        if abs(tf.rotation.pitch) > 5 or abs(tf.rotation.roll) > 5:
+        # CARLA can represent a level direction as 360 degrees rather than 0.
+        if any(not math.isfinite(angle) or abs(math.remainder(angle, 360.0)) > 5
+               for angle in (tf.rotation.pitch, tf.rotation.roll)):
             raise ValueError("Probe requires a nearly level lane")
         points.append(RoadPoint(x=tf.location.x, y=tf.location.y, z=tf.location.z,
                                 yaw=yaw, lane_width=wp.lane_width))
@@ -55,6 +57,19 @@ def import_carla():
     return carla
 
 
+def capture_candidates(carla_map, spawn_index: str):
+    """Prefer spawn points, then scan other lane positions in automatic mode."""
+    spawn_points = carla_map.get_spawn_points()
+    indices = range(len(spawn_points)) if spawn_index == "auto" else [int(spawn_index)]
+    for index in indices:
+        if not 0 <= index < len(spawn_points):
+            raise ValueError("spawn-index is outside the map spawn-point range")
+        yield f"spawn {index}", carla_map.get_waypoint(spawn_points[index].location)
+    if spawn_index == "auto":
+        for index, waypoint in enumerate(carla_map.generate_waypoints(5.0)):
+            yield f"waypoint {index}", waypoint
+
+
 def capture_road_profile(host: str = "127.0.0.1", port: int = 2000,
                          spawn_index: str = "auto", length: float = 75.0,
                          ego_blueprint: str = "vehicle.tesla.model3",
@@ -70,19 +85,14 @@ def capture_road_profile(host: str = "127.0.0.1", port: int = 2000,
     if any(a.type_id.startswith(("vehicle.", "walker.")) for a in world.get_actors()):
         raise ValueError("Capture needs an empty world without existing vehicles or pedestrians")
     carla_map = world.get_map()
-    spawn_points = carla_map.get_spawn_points()
-    indices = range(len(spawn_points)) if spawn_index == "auto" else [int(spawn_index)]
     failures = []
-    for index in indices:
-        if not 0 <= index < len(spawn_points):
-            raise ValueError("spawn-index is outside the map spawn-point range")
+    for label, waypoint in capture_candidates(carla_map, spawn_index):
         try:
-            waypoint = carla_map.get_waypoint(spawn_points[index].location)
             if waypoint is None:
                 raise ValueError("Spawn point has no driving lane")
             points = sample_lane(waypoint, length)
         except ValueError as exc:
-            failures.append(f"spawn {index}: {exc}")
+            failures.append(f"{label}: {exc}")
             continue
         specs = {}
         for role, blueprint_id in (("ego", ego_blueprint), ("lead", lead_blueprint)):
@@ -106,7 +116,7 @@ def capture_road_profile(host: str = "127.0.0.1", port: int = 2000,
         try:
             build_probe_scenario(profile)
         except ValueError as exc:
-            failures.append(f"spawn {index}: {exc}")
+            failures.append(f"{label}: {exc}")
             continue
         return profile
     raise ValueError("No eligible lane found. " + "; ".join(failures[-5:]))
